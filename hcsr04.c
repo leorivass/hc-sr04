@@ -96,13 +96,17 @@ static irqreturn_t gpio_isr(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-static int hcsr04_init(void)
+static int __init hcsr04_init(void)
 {	
 	int rtc;
 	
 	printk(KERN_INFO "HC-SR04 driver v0.32 initializing.\n");
 
-	if (class_register(&hcsr04_class)<0) goto fail;
+	rtc = class_register(&hcsr04_class);
+	if (rtc < 0) {
+		printk(KERN_ERR "Error in %d line - The class could not be registered\n", __LINE__);
+		return rtc;
+	}
 
 	//rtc=gpio_request(HCSR04_TEST,"TEST");
 	//if (rtc!=0) {
@@ -116,62 +120,80 @@ static int hcsr04_init(void)
 	//	goto fail;
 	//}
 
-	rtc=gpio_request(HCSR04_TRIGGER,"TRIGGER");
-	if (rtc!=0) {
-		printk(KERN_INFO "Error %d\n",__LINE__);
-		goto fail;
+	rtc = gpio_request(HCSR04_TRIGGER, "TRIGGER");
+	if (rtc) {
+		printk(KERN_ERR "Error in %d line - The trigger pin could not be assigned\n", __LINE__);
+		goto err_gpio_request_trigger;
 	}
 
-	rtc=gpio_request(HCSR04_ECHO,"ECHO");
-	if (rtc!=0) {
-		printk(KERN_INFO "Error %d\n",__LINE__);
-		goto fail;
+	rtc = gpio_request(HCSR04_ECHO, "ECHO");
+	if (rtc) {
+		printk(KERN_ERR "Error in %d line - The echo pin could not be assigned\n", __LINE__);
+		goto err_gpio_request_echo;
 	}
 
-	rtc=gpio_direction_output(HCSR04_TRIGGER,0);
-	if (rtc!=0) {
-		printk(KERN_INFO "Error %d\n",__LINE__);
-		goto fail;
+	rtc = gpio_direction_output(HCSR04_TRIGGER, 0);
+	if (rtc) {
+		printk(KERN_ERR "Error in %d line - The trigger pin could not be set to output\n", __LINE__);
+		goto err_gpio;
 	}
 
-	rtc=gpio_direction_input(HCSR04_ECHO);
-	if (rtc!=0) {
-		printk(KERN_INFO "Error %d\n",__LINE__);
-		goto fail;
+	rtc = gpio_direction_input(HCSR04_ECHO);
+	if (rtc) {
+		printk(KERN_ERR "Error in %d line - The echo pin could not be set to input\n", __LINE__);
+		goto err_gpio;
 	}
 
 	// http://lwn.net/Articles/532714/
-	rtc=gpio_to_irq(HCSR04_ECHO);
-	if (rtc<0) {
-		printk(KERN_INFO "Error %d\n",__LINE__);
-		goto fail;
-	} else {
-		gpio_irq=rtc;
+	gpio_irq = gpio_to_irq(HCSR04_ECHO);
+	if (gpio_irq < 0) {
+		printk(KERN_ERR "Error in %d line - The echo pin could not be turned into irq\n", __LINE__);
+		rtc = gpio_irq;
+		goto err_gpio;
 	}
 
 	rtc = request_irq(gpio_irq, gpio_isr, IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING | IRQF_DISABLED , "hc-sr04.trigger", NULL);
 
-	if(rtc) {
-		printk(KERN_ERR "Unable to request IRQ: %d\n", rtc);
-		goto fail;
+	if (rtc) {
+		printk(KERN_ERR "Error in %d line - The irq could not be registered\n", __LINE__);
+		goto err_request_irq;
 	}
-
 
 	return 0;
 
-fail:
-	return -1;
+/* Tags for handling errors */
+
+err_gpio_request_trigger:
+	class_unregister(&hcsr04_class);
+	return rtc;
+
+err_gpio_request_echo:
+	gpio_free(HCSR04_TRIGGER);
+	class_unregister(&hcsr04_class);
+	return rtc;
+
+err_gpio:
+	gpio_free(HCSR04_ECHO);
+	gpio_free(HCSR04_TRIGGER);
+	class_unregister(&hcsr04_class);
+	return rtc;
+
+err_request_irq:
+	free_irq(gpio_irq, NULL);
+	gpio_free(HCSR04_ECHO);
+	gpio_free(HCSR04_TRIGGER);
+	class_unregister(&hcsr04_class);
+	return rtc;
 
 }
  
-static void hcsr04_exit(void)
+static void __exit hcsr04_exit(void)
 {
-	if (gpio_irq!=-1) {	
-		free_irq(gpio_irq, NULL);
-	}
-	gpio_free(HCSR04_TRIGGER);
+	free_irq(gpio_irq, NULL);
 	gpio_free(HCSR04_ECHO);
+	gpio_free(HCSR04_TRIGGER);
 	class_unregister(&hcsr04_class);
+
 	printk(KERN_INFO "HC-SR04 disabled.\n");
 }
  
